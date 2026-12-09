@@ -22,6 +22,8 @@ import {
   Tv,
   Zap,
   X,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { PANEL_PROFILES, PanelProfileId } from './pvcProfiles';
 import {
@@ -43,6 +45,27 @@ import {
 } from './components/PanelViewer3D';
 
 const ITEMS_PER_PAGE = 15;
+
+function extractYouTubeId(input: string): string | null {
+  const trimmed = input.trim();
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+  try {
+    const url = new URL(trimmed);
+    if (url.hostname.includes('youtu.be')) {
+      const id = url.pathname.replace(/^\//, '').split('/')[0];
+      return id || null;
+    }
+    const v = url.searchParams.get('v');
+    if (v) return v;
+    const parts = url.pathname.split('/').filter(Boolean);
+    const embedIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts');
+    if (embedIdx !== -1 && parts[embedIdx + 1]) return parts[embedIdx + 1];
+  } catch {
+    const match = trimmed.match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([a-zA-Z0-9_-]{11})/);
+    if (match) return match[1];
+  }
+  return null;
+}
 
 export function App() {
   const [profileId, setProfileId] = useState<PanelProfileId>('fluted');
@@ -79,11 +102,27 @@ export function App() {
   const [customExportColor, setCustomExportColor] = useState<string>('#f1f5f9');
 
   const [arGlbUrl, setArGlbUrl] = useState<string | null>(null);
+  const [batchProgress, setBatchProgress] = useState<string | null>(null);
+
+  const [tvVideoId, setTvVideoId] = useState<string>('SjGiu3HRCkI');
+  const [tvMuted, setTvMuted] = useState<boolean>(true);
+  const [tvModalOpen, setTvModalOpen] = useState<boolean>(false);
+  const [tvUrlInput, setTvUrlInput] = useState<string>(
+    'https://youtu.be/SjGiu3HRCkI?si=cqfYHwCTPiuOXMKT'
+  );
+  const [tvUrlError, setTvUrlError] = useState<string>('');
 
   const captureRef = useRef<((bgColor: string | null) => string | null) | null>(
     null
   );
   const glbExportRef = useRef<(() => Promise<Blob | null>) | null>(null);
+  const batchRenderRef = useRef<
+    | ((
+        films: FinishPreset[],
+        onProgress?: (done: number, total: number) => void
+      ) => Promise<{ name: string; dataUrl: string }[]>)
+    | null
+  >(null);
 
   const registerCapture = useCallback(
     (fn: (bgColor: string | null) => string | null) => {
@@ -95,6 +134,18 @@ export function App() {
   const registerGlbExport = useCallback(
     (fn: () => Promise<Blob | null>) => {
       glbExportRef.current = fn;
+    },
+    []
+  );
+
+  const registerBatchRender = useCallback(
+    (
+      fn: (
+        films: FinishPreset[],
+        onProgress?: (done: number, total: number) => void
+      ) => Promise<{ name: string; dataUrl: string }[]>
+    ) => {
+      batchRenderRef.current = fn;
     },
     []
   );
@@ -146,6 +197,19 @@ export function App() {
     link.href = url;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+
+  const handleApplyTvUrl = (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = extractYouTubeId(tvUrlInput);
+    if (!id) {
+      setTvUrlError('Valid YouTube URL ya 11-character Video ID daalein.');
+      return;
+    }
+    setTvVideoId(id);
+    setTvMuted(false);
+    setTvUrlError('');
+    setTvModalOpen(false);
   };
 
   const handleOpenArPreview = async () => {
@@ -208,6 +272,145 @@ export function App() {
 
     doc.save(`pvc-quote-${profileId}.pdf`);
   };
+
+  const buildCataloguePdf = (
+    renders: { name: string; dataUrl: string }[],
+    mouldName: string,
+    mouldSpecs: string
+  ) => {
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+    // Luxury Cover Page
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, 210, 297, 'F');
+    doc.setFillColor(217, 119, 6);
+    doc.rect(18, 42, 36, 3, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(30);
+    doc.text(shopName || 'PVC & WPC Decor Studio', 18, 60);
+
+    doc.setFontSize(18);
+    doc.setTextColor(251, 191, 36);
+    doc.text(`${mouldName} — 3D Design Catalogue`, 18, 74);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(11.5);
+    doc.setTextColor(203, 213, 225);
+    doc.text(
+      `${renders.length} Exclusive 3D Panel Designs  •  ${mouldSpecs}`,
+      18,
+      86
+    );
+
+    if (renders[0]) {
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(35, 104, 140, 152, 4, 4, 'F');
+      doc.addImage(renders[0].dataUrl, 'JPEG', 40, 109, 130, 136);
+      doc.setTextColor(15, 23, 42);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.text(`Featured: ${renders[0].name}`, 105, 251, { align: 'center' });
+    }
+
+    doc.setTextColor(148, 163, 184);
+    doc.setFontSize(9.5);
+    doc.text('Premium 3D Architectural Wall & Ceiling Collection', 105, 280, {
+      align: 'center',
+    });
+
+    // 4-per-page crisp architectural grid
+    const perPage = 4;
+    const totalPagesCount = Math.ceil(renders.length / perPage);
+
+    for (let p = 0; p < totalPagesCount; p++) {
+      doc.addPage();
+      doc.setFillColor(248, 250, 252);
+      doc.rect(0, 0, 210, 297, 'F');
+
+      // Header bar
+      doc.setFillColor(15, 23, 42);
+      doc.rect(0, 0, 210, 18, 'F');
+      doc.setTextColor(255, 255, 255);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(11);
+      doc.text(`${mouldName} (${mouldSpecs})`, 14, 11.5);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(251, 191, 36);
+      doc.text(`Page ${p + 1} of ${totalPagesCount}`, 196, 11.5, {
+        align: 'right',
+      });
+
+      const slice = renders.slice(p * perPage, (p + 1) * perPage);
+      slice.forEach((item, idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const cardX = 14 + col * 94;
+        const cardY = 26 + row * 128;
+        const cardW = 88;
+        const cardH = 120;
+
+        // White card with subtle border
+        doc.setFillColor(255, 255, 255);
+        doc.setDrawColor(226, 232, 240);
+        doc.roundedRect(cardX, cardY, cardW, cardH, 3, 3, 'FD');
+
+        // Angled 3D panel image
+        doc.addImage(item.dataUrl, 'JPEG', cardX + 4, cardY + 4, cardW - 8, 96);
+
+        // Footer badge inside card
+        doc.setFillColor(248, 250, 252);
+        doc.rect(cardX + 1, cardY + 102, cardW - 2, 16, 'F');
+        doc.setTextColor(15, 23, 42);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text(item.name, cardX + 6, cardY + 111);
+        doc.setTextColor(100, 116, 139);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.text(mouldName, cardX + cardW - 6, cardY + 111, {
+          align: 'right',
+        });
+      });
+    }
+
+    return doc;
+  };
+
+  const handleGenerate100Catalogue = async () => {
+    if (!batchRenderRef.current || batchProgress) return;
+    const films = CATALOGUE_FILMS.slice(0, 100);
+    setBatchProgress(`Rendering 0 / ${films.length}...`);
+    const renders = await batchRenderRef.current(films, (done, total) => {
+      setBatchProgress(`Rendering ${done} / ${total}...`);
+    });
+    setBatchProgress('Building PDF...');
+    const doc = buildCataloguePdf(
+      renders,
+      activeProfile.name,
+      `${activeProfile.widthMm} × ${activeProfile.thicknessMm} mm`
+    );
+    doc.save(`${profileId}-100-designs-catalogue.pdf`);
+    setBatchProgress(null);
+  };
+
+  // Expose helper for automated batch export script
+  React.useEffect(() => {
+    (window as unknown as Record<string, unknown>).__runBatch100 = async () => {
+      if (!batchRenderRef.current) return null;
+      const films = CATALOGUE_FILMS.slice(0, 100);
+      const renders = await batchRenderRef.current(films);
+      const doc = buildCataloguePdf(
+        renders,
+        activeProfile.name,
+        `${activeProfile.widthMm} × ${activeProfile.thicknessMm} mm`
+      );
+      const pdfBase64 = doc.output('datauristring');
+      return { renders, pdfBase64 };
+    };
+  }, [activeProfile]);
 
   const assignFinishToActiveSlot = (id: string) => {
     setSlotFinishes((prev) => {
@@ -362,6 +565,26 @@ export function App() {
               <Tv size={12} /> TV Unit {showTvProps ? 'ON' : 'OFF'}
             </button>
           </div>
+          {viewMode === 'room' && showTvProps && (
+            <div className="pill-row-2" style={{ marginTop: 7 }}>
+              <button
+                className={`pill-btn ${!tvMuted ? 'active' : ''}`}
+                onClick={() => setTvMuted((m) => !m)}
+              >
+                {tvMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
+                {tvMuted ? 'Unmute TV' : 'TV Sound ON'}
+              </button>
+              <button
+                className="pill-btn"
+                onClick={() => {
+                  setTvUrlError('');
+                  setTvModalOpen(true);
+                }}
+              >
+                <Tv size={12} /> Change TV Video
+              </button>
+            </div>
+          )}
         </div>
 
         {/* 2-3 Color / Film Mix Designer */}
@@ -729,6 +952,16 @@ export function App() {
           >
             <FileText size={14} /> Download Customer Quote PDF
           </button>
+
+          <button
+            className="pill-btn"
+            style={{ width: '100%', marginTop: 7, padding: '9px 10px' }}
+            disabled={Boolean(batchProgress)}
+            onClick={handleGenerate100Catalogue}
+          >
+            <Download size={14} />{' '}
+            {batchProgress || 'Generate 100-Design Catalogue PDF'}
+          </button>
         </div>
       </aside>
 
@@ -819,6 +1052,16 @@ export function App() {
               >
                 <Download size={13} /> HD Image
               </button>
+              {viewMode === 'room' && showTvProps && (
+                <button
+                  className={`cam-btn ${!tvMuted ? 'active' : ''}`}
+                  onClick={() => setTvMuted((m) => !m)}
+                  title="Mute / Unmute 3D TV Audio"
+                >
+                  {tvMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                  {tvMuted ? 'Unmute TV' : 'Sound ON'}
+                </button>
+              )}
               <button
                 className="cam-btn"
                 onClick={handleDownloadGlb}
@@ -858,16 +1101,103 @@ export function App() {
           animationMode={animationMode}
           ledEnabled={ledEnabled}
           showTvProps={showTvProps}
+          tvVideoId={tvVideoId}
+          tvMuted={tvMuted}
+          onTvDoubleClick={() => {
+            setTvUrlError('');
+            setTvModalOpen(true);
+          }}
           wireframe={wireframe}
           cameraPreset={cameraPreset}
           cameraTrigger={cameraTrigger}
           onRegisterCapture={registerCapture}
           onRegisterGlbExport={registerGlbExport}
+          onRegisterBatchRender={registerBatchRender}
         />
 
         <div className="hud-bottom">
-          Left-drag: Rotate 360° • Scroll: Zoom • Try "Room Wall" + "LED Strips ON" + "Download Quote PDF"!
+          {viewMode === 'room' && showTvProps
+            ? 'Double-click on 3D TV to change YouTube Song/Video • Left-drag: Rotate 360° • Scroll: Zoom'
+            : 'Left-drag: Rotate 360° • Scroll: Zoom • Try "Room Wall" to watch YouTube on 3D TV!'}
         </div>
+
+        {/* YouTube TV URL Change Modal (Double-click TV) */}
+        {tvModalOpen && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.72)',
+              backdropFilter: 'blur(8px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 60,
+              padding: 20,
+            }}
+          >
+            <form
+              onSubmit={handleApplyTvUrl}
+              style={{
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border)',
+                borderRadius: 14,
+                width: 'min(440px, 95vw)',
+                padding: 18,
+                boxShadow: '0 20px 50px rgba(0,0,0,0.3)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginBottom: 10,
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: 14.5, display: 'flex', alignItems: 'center', gap: 7 }}>
+                  <Tv size={16} /> Play YouTube Video on 3D TV
+                </div>
+                <button
+                  type="button"
+                  className="cam-btn"
+                  onClick={() => setTvModalOpen(false)}
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
+                Koi bhi YouTube song ya video link paste karein:
+              </p>
+              <input
+                type="text"
+                autoFocus
+                className="search-input"
+                style={{ paddingLeft: 10, marginBottom: 8 }}
+                placeholder="https://youtu.be/... or https://youtube.com/watch?v=..."
+                value={tvUrlInput}
+                onChange={(e) => setTvUrlInput(e.target.value)}
+              />
+              {tvUrlError && (
+                <div style={{ fontSize: 11.5, color: '#ef4444', marginBottom: 8 }}>
+                  {tvUrlError}
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="pager-btn"
+                  onClick={() => setTvModalOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="pill-btn active" style={{ padding: '6px 14px' }}>
+                  Play on TV
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* Mobile AR / Model-Viewer Modal */}
         {arGlbUrl && (

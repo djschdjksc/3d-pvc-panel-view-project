@@ -7,6 +7,10 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import {
+  CSS3DRenderer,
+  CSS3DObject,
+} from 'three/examples/jsm/renderers/CSS3DRenderer.js';
 import { createPanelGeometry, PanelProfileId } from '../pvcProfiles';
 import { FinishPreset, getFinishTextures } from '../textureGenerator';
 
@@ -37,11 +41,20 @@ interface PanelViewer3DProps {
   animationMode: AnimationMode;
   ledEnabled: boolean;
   showTvProps: boolean;
+  tvVideoId: string;
+  tvMuted: boolean;
+  onTvDoubleClick?: () => void;
   wireframe: boolean;
   cameraPreset: CameraPreset;
   cameraTrigger: number;
   onRegisterCapture?: (captureFn: (bgColor: string | null) => string | null) => void;
   onRegisterGlbExport?: (exportFn: () => Promise<Blob | null>) => void;
+  onRegisterBatchRender?: (
+    batchFn: (
+      films: FinishPreset[],
+      onProgress?: (done: number, total: number) => void
+    ) => Promise<{ name: string; dataUrl: string }[]>
+  ) => void;
 }
 
 function createPbrWoodFloorTexture(dark: boolean): THREE.CanvasTexture {
@@ -91,11 +104,15 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
   animationMode,
   ledEnabled,
   showTvProps,
+  tvVideoId,
+  tvMuted,
+  onTvDoubleClick,
   wireframe,
   cameraPreset,
   cameraTrigger,
   onRegisterCapture,
   onRegisterGlbExport,
+  onRegisterBatchRender,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const animStateRef = useRef<{
@@ -110,10 +127,17 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
     basePositions: [],
   });
 
+  const tvMeshesRef = useRef<THREE.Object3D[]>([]);
+  const tvIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const tvDoubleClickRef = useRef(onTvDoubleClick);
+  tvDoubleClickRef.current = onTvDoubleClick;
+
   const sceneRef = useRef<{
     scene: THREE.Scene;
+    cssScene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
     renderer: THREE.WebGLRenderer;
+    cssRenderer: CSS3DRenderer;
     composer: EffectComposer;
     bloomPass: UnrealBloomPass;
     controls: OrbitControls;
@@ -136,6 +160,7 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0xffffff);
+    const cssScene = new THREE.Scene();
 
     const camera = new THREE.PerspectiveCamera(
       42,
@@ -153,6 +178,15 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
     container.appendChild(renderer.domElement);
+
+    // CSS3DRenderer overlay for live YouTube video on the 3D TV screen
+    const cssRenderer = new CSS3DRenderer();
+    cssRenderer.setSize(container.clientWidth, container.clientHeight);
+    cssRenderer.domElement.style.position = 'absolute';
+    cssRenderer.domElement.style.top = '0';
+    cssRenderer.domElement.style.left = '0';
+    cssRenderer.domElement.style.pointerEvents = 'none';
+    container.appendChild(cssRenderer.domElement);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envTexture = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -233,8 +267,10 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
 
     sceneRef.current = {
       scene,
+      cssScene,
       camera,
       renderer,
+      cssRenderer,
       composer,
       bloomPass,
       controls,
@@ -308,8 +344,25 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
       } else {
         renderer.render(scene, camera);
       }
+      cssRenderer.render(cssScene, camera);
     };
     animId = requestAnimationFrame(animate);
+
+    // Raycaster for double-clicking the 3D TV to change YouTube URL
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const handleDblClick = (ev: MouseEvent) => {
+      if (tvMeshesRef.current.length === 0) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(tvMeshesRef.current, false);
+      if (hits.length > 0) {
+        tvDoubleClickRef.current?.();
+      }
+    };
+    renderer.domElement.addEventListener('dblclick', handleDblClick);
 
     const handleResize = () => {
       if (!container) return;
@@ -318,6 +371,7 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      cssRenderer.setSize(w, h);
       composer.setSize(w, h);
     };
     window.addEventListener('resize', handleResize);
@@ -325,6 +379,7 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
     return () => {
       cancelAnimationFrame(animId);
       window.removeEventListener('resize', handleResize);
+      renderer.domElement.removeEventListener('dblclick', handleDblClick);
       controls.dispose();
       envTexture.dispose();
       pmremGenerator.dispose();
@@ -332,6 +387,9 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
+      }
+      if (cssRenderer.domElement.parentNode === container) {
+        container.removeChild(cssRenderer.domElement);
       }
     };
   }, []);
@@ -413,6 +471,87 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
     });
   }, [onRegisterGlbExport]);
 
+  // Register batch angled 3D catalogue renderer (slightly tilted for crisp depth)
+  useEffect(() => {
+    if (!onRegisterBatchRender) return;
+    onRegisterBatchRender(async (films, onProgress) => {
+      const ctx = sceneRef.current;
+      const container = containerRef.current;
+      if (!ctx || !container) return [];
+      const { renderer, scene, camera, panelGroup, grid, floor } = ctx;
+
+      const prevW = container.clientWidth;
+      const prevH = container.clientHeight;
+      const prevPixelRatio = renderer.getPixelRatio();
+      const prevBg = scene.background;
+      const prevGridVisible = grid.visible;
+      const prevFloorVisible = floor.visible;
+      const prevCamPos = camera.position.clone();
+
+      scene.background = new THREE.Color(0xffffff);
+      grid.visible = false;
+      floor.visible = true;
+
+      const targetW = 900;
+      const targetH = 1100;
+      renderer.setPixelRatio(1);
+      renderer.setSize(targetW, targetH, false);
+      camera.aspect = targetW / targetH;
+      // Slightly tilted ("thoda tircha") architectural studio angle
+      camera.position.set(1.75, 0.72, 2.85);
+      camera.lookAt(0, 0, 0);
+      camera.updateProjectionMatrix();
+
+      const texLoader = new THREE.TextureLoader();
+      const firstMesh = panelGroup.children[0] as THREE.Mesh | undefined;
+      const results: { name: string; dataUrl: string }[] = [];
+
+      if (firstMesh && Array.isArray(firstMesh.material)) {
+        const frontMat = firstMesh.material[0] as THREE.MeshPhysicalMaterial;
+        const origMap = frontMat.map;
+
+        for (let i = 0; i < films.length; i++) {
+          const film = films[i];
+          if (film.imageUrl) {
+            const tex = await new Promise<THREE.Texture>((resolve, reject) => {
+              texLoader.load(film.imageUrl!, resolve, undefined, reject);
+            });
+            tex.wrapS = THREE.ClampToEdgeWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            tex.anisotropy = 8;
+            tex.colorSpace = THREE.SRGBColorSpace;
+            frontMat.map = tex;
+            frontMat.needsUpdate = true;
+
+            renderer.render(scene, camera);
+            results.push({
+              name: film.name,
+              dataUrl: renderer.domElement.toDataURL('image/jpeg', 0.92),
+            });
+
+            tex.dispose();
+          }
+          onProgress?.(i + 1, films.length);
+        }
+
+        frontMat.map = origMap;
+        frontMat.needsUpdate = true;
+      }
+
+      scene.background = prevBg;
+      grid.visible = prevGridVisible;
+      floor.visible = prevFloorVisible;
+      camera.position.copy(prevCamPos);
+      renderer.setPixelRatio(prevPixelRatio);
+      renderer.setSize(prevW, prevH, false);
+      camera.aspect = prevW / prevH;
+      camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+
+      return results;
+    });
+  }, [onRegisterBatchRender]);
+
   useEffect(() => {
     animStateRef.current.mode = animationMode;
     animStateRef.current.ledEnabled = ledEnabled;
@@ -422,7 +561,7 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
   useEffect(() => {
     const ctx = sceneRef.current;
     if (!ctx) return;
-    const { panelGroup, roomGroup, ledGroup } = ctx;
+    const { panelGroup, roomGroup, ledGroup, cssScene } = ctx;
 
     const disposeGroup = (grp: THREE.Group) => {
       while (grp.children.length > 0) {
@@ -442,6 +581,11 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
     disposeGroup(panelGroup);
     disposeGroup(roomGroup);
     disposeGroup(ledGroup);
+    while (cssScene.children.length > 0) {
+      cssScene.remove(cssScene.children[0]);
+    }
+    tvMeshesRef.current = [];
+    tvIframeRef.current = null;
 
     const effectiveLen = viewMode === 'room' ? Math.max(lengthMm, 400) : lengthMm;
     const { geometry, effectiveWidth } = createPanelGeometry(profileId, effectiveLen);
@@ -595,6 +739,36 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
         );
         tvScreen.position.set(0, 0.38, 0.3);
         roomGroup.add(tvScreen);
+        tvMeshesRef.current = [tvFrame, tvScreen];
+
+        // Live YouTube Video mapped onto the 3D TV Screen via CSS3DObject
+        const tvDiv = document.createElement('div');
+        tvDiv.style.width = '960px';
+        tvDiv.style.height = '540px';
+        tvDiv.style.background = '#000';
+        tvDiv.style.overflow = 'hidden';
+        tvDiv.style.pointerEvents = 'none';
+
+        const iframe = document.createElement('iframe');
+        iframe.style.width = '100%';
+        iframe.style.height = '100%';
+        iframe.style.border = 'none';
+        iframe.style.pointerEvents = 'none';
+        iframe.allow = 'autoplay; encrypted-media; picture-in-picture';
+        iframe.src = `https://www.youtube.com/embed/${encodeURIComponent(
+          tvVideoId
+        )}?enablejsapi=1&origin=${encodeURIComponent(
+          window.location.origin
+        )}&autoplay=1&mute=${tvMuted ? 1 : 0}&loop=1&playlist=${encodeURIComponent(
+          tvVideoId
+        )}&rel=0&modestbranding=1`;
+        tvDiv.appendChild(iframe);
+        tvIframeRef.current = iframe;
+
+        const cssObj = new CSS3DObject(tvDiv);
+        cssObj.position.set(0, 0.38, 0.305);
+        cssObj.scale.set((tvW * 0.96) / 960, (tvH * 0.94) / 540, 1);
+        cssScene.add(cssObj);
 
         // Floating TV Console Cabinet
         const consoleW = tvW * 1.15;
@@ -649,7 +823,29 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
     themeMode,
     ledEnabled,
     showTvProps,
+    tvVideoId,
   ]);
+
+  // Instant mute/unmute via YouTube IFrame API postMessage (no video reload!)
+  useEffect(() => {
+    const iframe = tvIframeRef.current;
+    if (!iframe?.contentWindow) return;
+    const cmd = tvMuted ? 'mute' : 'unMute';
+    iframe.contentWindow.postMessage(
+      JSON.stringify({ event: 'command', func: cmd, args: [] }),
+      '*'
+    );
+    if (!tvMuted) {
+      iframe.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func: 'setVolume', args: [100] }),
+        '*'
+      );
+      iframe.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+        '*'
+      );
+    }
+  }, [tvMuted]);
 
   useEffect(() => {
     const ctx = sceneRef.current;
