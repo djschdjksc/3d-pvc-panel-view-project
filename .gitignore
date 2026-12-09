@@ -1,0 +1,9 @@
+node_modules/
+dist/
+tools/
+desgin_images_hd/
+.env
+.env.local
+*.log
+.DS_Store
+Thumbs.db
