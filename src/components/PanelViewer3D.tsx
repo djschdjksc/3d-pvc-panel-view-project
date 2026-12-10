@@ -38,6 +38,8 @@ interface PanelViewer3DProps {
   viewMode: ViewMode;
   lightMode: LightMode;
   themeMode: ThemeMode;
+  sceneBgColor: string | null;
+  showGround: boolean;
   animationMode: AnimationMode;
   ledEnabled: boolean;
   showTvProps: boolean;
@@ -101,6 +103,8 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
   viewMode,
   lightMode,
   themeMode,
+  sceneBgColor,
+  showGround,
   animationMode,
   ledEnabled,
   showTvProps,
@@ -850,20 +854,20 @@ export const PanelViewer3D: React.FC<PanelViewer3DProps> = ({
   useEffect(() => {
     const ctx = sceneRef.current;
     if (!ctx) return;
-    const { scene, grid, floorMat } = ctx;
+    const { scene, grid, floor, floorMat } = ctx;
 
-    if (themeMode === 'dark') {
-      scene.background = new THREE.Color(0x0b0f17);
-      floorMat.opacity = 0.4;
-      (grid.material as THREE.Material).opacity = 0.28;
-      grid.visible = viewMode !== 'room';
-    } else {
-      scene.background = new THREE.Color(0xffffff);
-      floorMat.opacity = 0.1;
-      (grid.material as THREE.Material).opacity = 0.55;
-      grid.visible = viewMode !== 'room';
-    }
-  }, [themeMode, viewMode]);
+    const bgHex = sceneBgColor ?? (themeMode === 'dark' ? '#0b0f17' : '#ffffff');
+    const bgColor = new THREE.Color(bgHex);
+    scene.background = bgColor;
+
+    const luminance = 0.299 * bgColor.r + 0.587 * bgColor.g + 0.114 * bgColor.b;
+    const isDarkBg = luminance < 0.45;
+
+    floor.visible = showGround;
+    floorMat.opacity = isDarkBg ? 0.4 : 0.12;
+    (grid.material as THREE.Material).opacity = isDarkBg ? 0.28 : 0.55;
+    grid.visible = showGround && viewMode !== 'room';
+  }, [themeMode, viewMode, sceneBgColor, showGround]);
 
   useEffect(() => {
     const ctx = sceneRef.current;

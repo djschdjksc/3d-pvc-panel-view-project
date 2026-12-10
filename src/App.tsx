@@ -24,6 +24,7 @@ import {
   X,
   Volume2,
   VolumeX,
+  Palette,
 } from 'lucide-react';
 import { PANEL_PROFILES, PanelProfileId } from './pvcProfiles';
 import {
@@ -45,6 +46,19 @@ import {
 } from './components/PanelViewer3D';
 
 const ITEMS_PER_PAGE = 15;
+
+const STUDIO_BG_PRESETS: { id: string; label: string; color: string | null }[] = [
+  { id: 'auto', label: 'Auto (Theme)', color: null },
+  { id: 'white', label: 'Studio White', color: '#ffffff' },
+  { id: 'warm-cream', label: 'Warm Cream', color: '#f5f0e8' },
+  { id: 'concrete', label: 'Soft Concrete', color: '#cbd5e1' },
+  { id: 'slate', label: 'Studio Slate', color: '#334155' },
+  { id: 'charcoal', label: 'Charcoal', color: '#18181b' },
+  { id: 'obsidian', label: 'Obsidian', color: '#0b0f17' },
+  { id: 'navy', label: 'Midnight Navy', color: '#0f172a' },
+  { id: 'forest', label: 'Deep Sage', color: '#14261c' },
+  { id: 'espresso', label: 'Warm Espresso', color: '#291d1a' },
+];
 
 function extractYouTubeId(input: string): string | null {
   const trimmed = input.trim();
@@ -82,6 +96,8 @@ export function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('single');
   const [lightMode, setLightMode] = useState<LightMode>('showroom');
   const [themeMode, setThemeMode] = useState<ThemeMode>('white');
+  const [sceneBgColor, setSceneBgColor] = useState<string | null>(null);
+  const [showGround, setShowGround] = useState<boolean>(true);
   const [animationMode, setAnimationMode] = useState<AnimationMode>('none');
   const [ledEnabled, setLedEnabled] = useState<boolean>(false);
   const [showTvProps, setShowTvProps] = useState<boolean>(true);
@@ -871,6 +887,114 @@ export function App() {
           </button>
         </div>
 
+        {/* 3D Studio Background & Ground Mode */}
+        <div className="section">
+          <div className="section-label">
+            <span>
+              <Palette size={11} style={{ display: 'inline', marginRight: 4 }} />
+              3D Studio Backdrop
+            </span>
+            <span>{sceneBgColor ? sceneBgColor.toUpperCase() : 'Auto'}</span>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 6,
+              alignItems: 'center',
+              marginBottom: 10,
+            }}
+          >
+            {STUDIO_BG_PRESETS.map((preset) => {
+              const isSelected = sceneBgColor === preset.color;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  title={preset.label}
+                  onClick={() => setSceneBgColor(preset.color)}
+                  style={{
+                    width: preset.color === null ? 'auto' : 24,
+                    height: 24,
+                    padding: preset.color === null ? '0 8px' : 0,
+                    borderRadius: 6,
+                    border: isSelected
+                      ? '2px solid var(--accent)'
+                      : '1px solid var(--border)',
+                    background:
+                      preset.color === null
+                        ? 'var(--bg-card)'
+                        : preset.color,
+                    color: 'var(--text-primary)',
+                    fontSize: 10.5,
+                    fontWeight: isSelected ? 700 : 500,
+                    cursor: 'pointer',
+                    boxShadow: isSelected
+                      ? '0 0 0 2px var(--accent-soft)'
+                      : 'none',
+                  }}
+                >
+                  {preset.color === null ? 'Auto' : ''}
+                </button>
+              );
+            })}
+            <label
+              title="Pick any custom 3D studio background color"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                height: 24,
+                padding: '0 7px',
+                borderRadius: 6,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-card)',
+                color: 'var(--text-primary)',
+                fontSize: 10.5,
+                fontWeight: 500,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="color"
+                value={
+                  sceneBgColor ??
+                  (themeMode === 'dark' ? '#0b0f17' : '#ffffff')
+                }
+                onChange={(e) => setSceneBgColor(e.target.value)}
+                style={{
+                  width: 15,
+                  height: 15,
+                  border: 'none',
+                  background: 'transparent',
+                  padding: 0,
+                  cursor: 'pointer',
+                }}
+              />
+              Custom
+            </label>
+          </div>
+
+          <div className="section-label" style={{ marginTop: 4 }}>
+            <span>Floor / Ground Grid</span>
+          </div>
+          <div className="pill-row-2">
+            <button
+              className={`pill-btn ${showGround ? 'active' : ''}`}
+              onClick={() => setShowGround(true)}
+            >
+              <Grid size={12} /> Ground ON
+            </button>
+            <button
+              className={`pill-btn ${!showGround ? 'active' : ''}`}
+              onClick={() => setShowGround(false)}
+            >
+              <Sparkles size={12} /> Clean Studio
+            </button>
+          </div>
+        </div>
+
         {/* Customer Wall Estimator & PDF Quote */}
         <div className="section" style={{ borderBottom: 'none' }}>
           <div className="section-label">
@@ -1077,6 +1201,40 @@ export function App() {
                 <Smartphone size={13} /> AR
               </button>
               <button
+                className={`cam-btn ${!showGround ? 'active' : ''}`}
+                onClick={() => setShowGround((g) => !g)}
+                title={
+                  showGround
+                    ? 'Hide Ground Grid (Clean Studio Mode)'
+                    : 'Show Ground Grid'
+                }
+              >
+                <Grid size={13} /> {showGround ? 'Floor ON' : 'No Floor'}
+              </button>
+              <label
+                className="cam-btn"
+                title="Change 3D Studio Background Color"
+                style={{ cursor: 'pointer', gap: 5 }}
+              >
+                <input
+                  type="color"
+                  value={
+                    sceneBgColor ??
+                    (themeMode === 'dark' ? '#0b0f17' : '#ffffff')
+                  }
+                  onChange={(e) => setSceneBgColor(e.target.value)}
+                  style={{
+                    width: 16,
+                    height: 16,
+                    border: 'none',
+                    background: 'transparent',
+                    padding: 0,
+                    cursor: 'pointer',
+                  }}
+                />
+                BG
+              </label>
+              <button
                 className="cam-btn"
                 onClick={() =>
                   setThemeMode((m) => (m === 'white' ? 'dark' : 'white'))
@@ -1098,6 +1256,8 @@ export function App() {
           viewMode={viewMode}
           lightMode={lightMode}
           themeMode={themeMode}
+          sceneBgColor={sceneBgColor}
+          showGround={showGround}
           animationMode={animationMode}
           ledEnabled={ledEnabled}
           showTvProps={showTvProps}
